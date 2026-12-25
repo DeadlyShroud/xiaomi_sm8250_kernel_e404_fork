@@ -334,7 +334,15 @@ struct getdents_callback64 {
 	struct linux_dirent64 __user * previous;
 	int count;
 	int error;
+#ifdef CONFIG_KSU
+	bool hide_lineage;
+#endif
 };
+
+#ifdef CONFIG_KSU
+extern bool ksu_should_hide_dir(struct file *file);
+extern bool ksu_should_hide_dirent(const char *name, int namlen);
+#endif
 
 static int filldir64(struct dir_context *ctx, const char *name, int namlen,
 		     loff_t offset, u64 ino, unsigned int d_type)
@@ -347,6 +355,10 @@ static int filldir64(struct dir_context *ctx, const char *name, int namlen,
 
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	if (susfs_skip_dirent(buf->sb, ino))
+		return 0;
+#endif
+#ifdef CONFIG_KSU
+	if (unlikely(buf->hide_lineage && ksu_should_hide_dirent(name, namlen)))
 		return 0;
 #endif
 	buf->error = verify_dirent_name(name, namlen);
@@ -406,6 +418,9 @@ int ksys_getdents64(unsigned int fd, struct linux_dirent64 __user *dirent,
 
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	buf.sb = file_inode(f.file)->i_sb;
+#endif
+#ifdef CONFIG_KSU
+	buf.hide_lineage = ksu_should_hide_dir(f.file);
 #endif
 	error = iterate_dir(f.file, &buf.ctx);
 	if (error >= 0)
@@ -527,6 +542,9 @@ struct compat_getdents_callback {
 	struct compat_linux_dirent __user *previous;
 	int count;
 	int error;
+#ifdef CONFIG_KSU
+	bool hide_lineage;
+#endif
 };
 
 static int compat_filldir(struct dir_context *ctx, const char *name, int namlen,
@@ -541,6 +559,10 @@ static int compat_filldir(struct dir_context *ctx, const char *name, int namlen,
 
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	if (susfs_skip_dirent(buf->sb, ino))
+		return 0;
+#endif
+#ifdef CONFIG_KSU
+	if (unlikely(buf->hide_lineage && ksu_should_hide_dirent(name, namlen)))
 		return 0;
 #endif
 	buf->error = -EINVAL;	/* only used if we fail.. */
@@ -600,6 +622,9 @@ COMPAT_SYSCALL_DEFINE3(getdents, unsigned int, fd,
 
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	buf.sb = file_inode(f.file)->i_sb;
+#endif
+#ifdef CONFIG_KSU
+	buf.hide_lineage = ksu_should_hide_dir(f.file);
 #endif
 	error = iterate_dir(f.file, &buf.ctx);
 	if (error >= 0)
