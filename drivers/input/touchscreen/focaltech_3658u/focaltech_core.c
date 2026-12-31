@@ -1426,6 +1426,12 @@ static void fts_power_supply_work(struct work_struct *work)
 #endif
 	pm_stay_awake(ts_data->dev);
 	mutex_lock(&ts_data->power_supply_lock);
+	/*
+	 * A sleeping controller cannot be told, and one that waits for gestures
+	 * misses them with the filter on. The resume queues this again.
+	 */
+	if (ts_data->suspended)
+		goto unlock;
 	charger_mode = !!power_supply_is_system_supplied();
 	if (charger_mode != ts_data->charger_mode) {
 		ts_data->charger_mode = charger_mode;
@@ -1442,6 +1448,7 @@ static void fts_power_supply_work(struct work_struct *work)
 				FTS_ERROR("set power supply not exist fail, ret=%d", ret);
 		}
 	}
+unlock:
 	mutex_unlock(&ts_data->power_supply_lock);
 	pm_relax(ts_data->dev);
 }
@@ -1737,7 +1744,17 @@ static int fts_ts_suspend(struct device *dev)
 	fts_esdcheck_suspend();
 #endif
 
+	/* Keep the cable work out until the controller is marked as suspended. */
+	mutex_lock(&ts_data->power_supply_lock);
 	if (ts_data->gesture_mode && !ts_data->poweroff_on_sleep) {
+		/* The controller reports no gestures while the charger filter is on. */
+		if (ts_data->charger_mode) {
+			ret = fts_write_reg(FTS_REG_CHARGER_MODE_EN, 0);
+			if (ret < 0)
+				FTS_ERROR("clear charger mode fail, ret=%d", ret);
+			else
+				ts_data->charger_mode = false;
+		}
 		fts_gesture_suspend(ts_data);
 	} else {
 		fts_irq_disable();
@@ -1759,6 +1776,7 @@ static int fts_ts_suspend(struct device *dev)
 
 	fts_release_all_finger();
 	ts_data->suspended = true;
+	mutex_unlock(&ts_data->power_supply_lock);
 	FTS_FUNC_EXIT();
 	return 0;
 }
@@ -1804,6 +1822,7 @@ static int fts_ts_resume(struct device *dev)
 
 	ts_data->poweroff_on_sleep = false;
 	ts_data->suspended = false;
+	queue_work(ts_data->ts_workqueue, &ts_data->power_supply_work);
 	FTS_FUNC_EXIT();
 	return 0;
 }
