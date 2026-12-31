@@ -12,6 +12,9 @@
 #include <linux/slab.h>
 #include <uapi/linux/sched/types.h>
 #include <drm/drm_panel.h>
+#ifdef CONFIG_KPROFILES
+#include <linux/kprofiles.h>
+#endif
 
 enum {
 	SCREEN_OFF,
@@ -56,12 +59,26 @@ static struct df_boost_drv df_boost_drv_g __read_mostly = {
 
 static void __devfreq_boost_kick(struct boost_dev *b)
 {
+	unsigned int duration = CONFIG_DEVFREQ_INPUT_BOOST_DURATION_MS;
+
 	if (!READ_ONCE(b->df) || test_bit(SCREEN_OFF, &b->state))
 		return;
+#ifdef CONFIG_KPROFILES
+	switch (active_mode()) {
+	case 1: /* Battery */
+		return;
+	case 0: /* Disabled */
+	case 2: /* Balanced */
+		break;
+	case 3: /* Performance */
+		duration = (duration * 3) / 2;
+		break;
+	}
+#endif
 
 	set_bit(INPUT_BOOST, &b->state);
 	if (!mod_delayed_work(system_unbound_wq, &b->input_unboost,
-		msecs_to_jiffies(CONFIG_DEVFREQ_INPUT_BOOST_DURATION_MS))) {
+		msecs_to_jiffies(duration))) {
 		/* Set the bit again in case we raced with the unboost worker */
 		set_bit(INPUT_BOOST, &b->state);
 		wake_up(&b->boost_waitq);
@@ -82,6 +99,18 @@ static void __devfreq_boost_kick_max(struct boost_dev *b,
 
 	if (!READ_ONCE(b->df) || test_bit(SCREEN_OFF, &b->state))
 		return;
+#ifdef CONFIG_KPROFILES
+	switch (active_mode()) {
+	case 1: /* Battery */
+		return;
+	case 0: /* Disabled */
+	case 2: /* Balanced */
+		break;
+	case 3: /* Performance */
+		duration_ms = (duration_ms * 3) / 2;
+		break;
+	}
+#endif
 
 	boost_jiffies = msecs_to_jiffies(duration_ms);
 	do {
@@ -140,16 +169,42 @@ static void devfreq_max_unboost(struct work_struct *work)
 
 static void devfreq_update_boosts(struct boost_dev *b, unsigned long state)
 {
-	struct devfreq *df = b->df;
+	struct devfreq *df = READ_ONCE(b->df);
+	unsigned long boost_freq = b->boost_freq;
+	unsigned long min_freq = 0;
+
+	if (!df)
+		return;
 
 	mutex_lock(&df->lock);
-	if (state & BIT(SCREEN_OFF)) {
-		df->min_freq = df->profile->freq_table[0];
+	if (df->profile && df->profile->freq_table)
+		min_freq = df->profile->freq_table[0];
+
+#ifdef CONFIG_KPROFILES
+	switch (active_mode()) {
+	case 0: /* Disabled */
+	case 1: /* Battery */
+		break;
+	case 2: /* Balanced */
+		boost_freq = CONFIG_DEVFREQ_CPU_LLCC_DDR_BW_BOOST_FREQ;
+		break;
+	case 3: /* Performance */
+		boost_freq = df->max_freq;
+		break;
+	}
+#endif
+
+	if ((state & BIT(SCREEN_OFF))
+#ifdef CONFIG_KPROFILES
+	    || active_mode() == 1 /* Battery */
+#endif
+	   ) {
+		df->min_freq = min_freq;
 		df->max_boost = false;
 	} else {
 		df->min_freq = state & BIT(INPUT_BOOST) ?
-			       min(b->boost_freq, df->max_freq) :
-			       df->profile->freq_table[0];
+			       min(boost_freq, df->max_freq) :
+			       min_freq;
 		df->max_boost = state & BIT(MAX_BOOST);
 	}
 	update_devfreq(df);
