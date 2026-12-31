@@ -35,6 +35,10 @@
 
 #include <trace/events/power.h>
 
+#ifdef CONFIG_KPROFILES
+#include <linux/kprofiles.h>
+#endif
+
 static LIST_HEAD(cpufreq_policy_list);
 
 static inline bool policy_is_inactive(struct cpufreq_policy *policy)
@@ -2579,6 +2583,59 @@ unlock:
 }
 EXPORT_SYMBOL(cpufreq_update_policy);
 
+#ifdef CONFIG_KPROFILES
+/*
+ * Apply temporary CPU frequency limits for KProfiles.
+ * Scale per-cluster max frequency to 70% in Battery mode (1) so it works
+ * cleanly across SM8250 LITTLE/BIG/PRIME clusters without hardcoded rates.
+ */
+static int cpufreq_kprofiles_notifier(struct notifier_block *nb,
+				      unsigned long event, void *data)
+{
+	struct cpufreq_policy *policy = data;
+	unsigned int max_freq;
+
+	if (event != CPUFREQ_ADJUST || !policy)
+		return NOTIFY_OK;
+
+	if (active_mode() != 1)
+		return NOTIFY_OK;
+
+	max_freq = (unsigned int)((u64)policy->cpuinfo.max_freq * 70 / 100);
+	max_freq = min(max_freq, policy->cpuinfo.max_freq);
+	policy->max = min(policy->max, max_freq);
+
+	if (policy->min > policy->max)
+		policy->min = policy->max;
+
+	return NOTIFY_OK;
+}
+
+static struct notifier_block cpufreq_kprofiles_nb = {
+	.notifier_call = cpufreq_kprofiles_notifier,
+};
+
+void cpufreq_kprofiles_update(void)
+{
+	unsigned int cpu;
+	struct cpufreq_policy *policy;
+	bool update;
+
+	for_each_possible_cpu(cpu) {
+		policy = cpufreq_cpu_get(cpu);
+		if (!policy)
+			continue;
+
+		update = (policy->cpu == cpu);
+		cpufreq_cpu_put(policy);
+
+		if (update)
+			cpufreq_update_policy(cpu);
+	}
+}
+EXPORT_SYMBOL_GPL(cpufreq_kprofiles_update);
+#endif
+
 /*********************************************************************
  *               BOOST						     *
  *********************************************************************/
@@ -2850,6 +2907,15 @@ static int __init cpufreq_core_init(void)
 {
 	if (cpufreq_disabled())
 		return -ENODEV;
+
+#ifdef CONFIG_KPROFILES
+	{
+		int ret = cpufreq_register_notifier(&cpufreq_kprofiles_nb,
+						    CPUFREQ_POLICY_NOTIFIER);
+		if (ret)
+			return ret;
+	}
+#endif
 
 	cpufreq_global_kobject = kobject_create_and_add("cpufreq", &cpu_subsys.dev_root->kobj);
 	BUG_ON(!cpufreq_global_kobject);
