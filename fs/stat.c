@@ -18,8 +18,19 @@
 #include <linux/pagemap.h>
 #include <linux/compat.h>
 
+#ifdef CONFIG_KSU_SUSFS
+#include <linux/susfs_def.h>
+#include "internal.h"
+#endif
+
 #include <linux/uaccess.h>
 #include <asm/unistd.h>
+
+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+extern bool susfs_is_inode_sus_kstat(struct inode *inode, bool *out_is_fuse);
+extern void susfs_sus_kstat_spoof_generic_fillattr(struct inode *inode,
+		struct kstat *stat, u32 result_mask);
+#endif
 
 /**
  * generic_fillattr - Fill in the basic attributes from the inode struct
@@ -75,6 +86,23 @@ int vfs_getattr_nosec(const struct path *path, struct kstat *stat,
 	stat->result_mask |= STATX_BASIC_STATS;
 	request_mask &= STATX_ALL;
 	query_flags &= KSTAT_QUERY_FLAGS;
+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+	if (susfs_is_current_app_uid()) {
+		bool is_fuse = false;
+		if (susfs_is_inode_sus_kstat(inode, &is_fuse)) {
+			int error = 0;
+			if (inode->i_op->getattr)
+				error = inode->i_op->getattr(path, stat,
+						request_mask, query_flags);
+			else
+				generic_fillattr(inode, stat);
+			if (!error)
+				susfs_sus_kstat_spoof_generic_fillattr(inode,
+					stat, is_fuse ? STATX_SUS_KSTAT_FUSE : STATX_SUS_KSTAT);
+			return error;
+		}
+	}
+#endif
 	if (inode->i_op->getattr)
 		return inode->i_op->getattr(path, stat, request_mask,
 					    query_flags);
@@ -117,6 +145,22 @@ int vfs_getattr(const struct path *path, struct kstat *stat,
 }
 EXPORT_SYMBOL(vfs_getattr);
 
+#ifdef CONFIG_KSU
+#ifdef CONFIG_KSU_SUSFS
+extern int ksu_handle_stat(int *dfd,
+		struct filename **filename, int *flags);
+#else
+extern int ksu_handle_stat(int *dfd,
+		const char __user **filename_user, int *flags);
+#endif
+#ifdef CONFIG_KSU_SUSFS
+extern bool ksu_su_compat_enabled __read_mostly;
+extern bool __ksu_is_allow_uid_for_current(uid_t uid);
+extern struct static_key_true ksu_is_init_rc_hook_enabled;
+extern void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr);
+#endif
+#endif
+
 /**
  * vfs_statx_fd - Get the enhanced basic attributes by file descriptor
  * @fd: The file descriptor referring to the file of interest
@@ -142,6 +186,11 @@ int vfs_statx_fd(unsigned int fd, struct kstat *stat,
 	if (f.file) {
 		error = vfs_getattr(&f.file->f_path, stat,
 				    request_mask, query_flags);
+#ifdef CONFIG_KSU_SUSFS
+		if (!error &&
+		    static_branch_unlikely(&ksu_is_init_rc_hook_enabled))
+			ksu_handle_vfs_fstat(fd, &stat->size);
+#endif
 		fdput(f);
 	}
 	return error;
@@ -171,6 +220,10 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
 	int error = -EINVAL;
 	unsigned int lookup_flags = LOOKUP_FOLLOW | LOOKUP_AUTOMOUNT;
 
+#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_SUSFS)
+	ksu_handle_stat(&dfd, &filename, &flags);
+#endif
+
 	if ((flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |
 		       AT_EMPTY_PATH | KSTAT_QUERY_FLAGS)) != 0)
 		return -EINVAL;
@@ -183,7 +236,27 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
 		lookup_flags |= LOOKUP_EMPTY;
 
 retry:
+#ifdef CONFIG_KSU_SUSFS
+	{
+		struct filename *name;
+
+		name = getname_flags(filename, lookup_flags, NULL);
+#ifdef CONFIG_KSU
+		if (likely(susfs_is_current_proc_no_su()) ||
+		    !ksu_su_compat_enabled)
+			goto orig_flow;
+
+		if (!unlikely(__ksu_is_allow_uid_for_current(current_uid().val)))
+			goto orig_flow;
+
+		ksu_handle_stat(&dfd, &name, &flags);
+orig_flow:
+#endif
+		error = filename_lookup(dfd, name, lookup_flags, &path, NULL);
+	}
+#else
 	error = user_path_at(dfd, filename, lookup_flags, &path);
+#endif
 	if (error)
 		goto out;
 

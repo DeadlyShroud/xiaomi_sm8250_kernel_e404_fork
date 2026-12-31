@@ -44,6 +44,10 @@
 #include "internal.h"
 #include "mount.h"
 
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+extern bool susfs_is_inode_sus_path(struct inode *inode);
+#endif
+
 #define CREATE_TRACE_POINTS
 #include <trace/events/namei.h>
 
@@ -1863,6 +1867,14 @@ enum {WALK_FOLLOW = 1, WALK_MORE = 2};
 static inline int step_into(struct nameidata *nd, struct path *path,
 			    int flags, struct inode *inode, unsigned seq)
 {
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+	if (inode && susfs_is_inode_sus_path(inode)) {
+		if (nd->flags & LOOKUP_RCU)
+			return -ECHILD;
+		path_to_nameidata(path, nd);
+		return -ENOENT;
+	}
+#endif
 	if (!(flags & WALK_MORE) && nd->depth)
 		put_link(nd);
 	if (likely(!d_is_symlink(path->dentry)) ||
@@ -2428,8 +2440,8 @@ static int path_lookupat(struct nameidata *nd, unsigned flags, struct path *path
 	return err;
 }
 
-static int filename_lookup(int dfd, struct filename *name, unsigned flags,
-			   struct path *path, struct path *root)
+int filename_lookup(int dfd, struct filename *name, unsigned flags,
+		    struct path *path, struct path *root)
 {
 	int retval;
 	struct nameidata nd;
@@ -3278,6 +3290,12 @@ static int lookup_open(struct nameidata *nd, struct path *path,
 		dput(dentry);
 		dentry = NULL;
 	}
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+	if (dentry->d_inode && susfs_is_inode_sus_path(dentry->d_inode)) {
+		error = -ENOENT;
+		goto out_dput;
+	}
+#endif
 	if (dentry->d_inode) {
 		/* Cached positive dentry: will open in f_op->open */
 		goto out_no_open;
@@ -3340,6 +3358,13 @@ no_open:
 			dentry = res;
 		}
 	}
+
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+	if (dentry->d_inode && susfs_is_inode_sus_path(dentry->d_inode)) {
+		error = -ENOENT;
+		goto out_dput;
+	}
+#endif
 
 	/* Negative dentry, just create the file */
 	if (!dentry->d_inode && (open_flag & O_CREAT)) {
@@ -3451,6 +3476,12 @@ static int do_last(struct nameidata *nd,
 		goto out;
 
 	if (file->f_mode & FMODE_OPENED) {
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+		if (susfs_is_inode_sus_path(file_inode(file))) {
+			error = -ENOENT;
+			goto out;
+		}
+#endif
 		if ((file->f_mode & FMODE_CREATED) ||
 		    !S_ISREG(file_inode(file)->i_mode))
 			will_truncate = false;

@@ -32,6 +32,10 @@
 #include <linux/dnotify.h>
 #include <linux/compat.h>
 
+#ifdef CONFIG_KSU_SUSFS
+#include <linux/susfs_def.h>
+#endif
+
 #include "internal.h"
 #include <trace/hooks/syscall_check.h>
 
@@ -349,6 +353,18 @@ SYSCALL_DEFINE4(fallocate, int, fd, int, mode, loff_t, offset, loff_t, len)
 	return ksys_fallocate(fd, mode, offset, len);
 }
 
+#ifdef CONFIG_KSU
+#ifdef CONFIG_KSU_SUSFS
+extern int ksu_handle_faccessat(int *dfd, struct filename **filename,
+				int *mode, int *flags);
+extern bool ksu_su_compat_enabled __read_mostly;
+extern bool __ksu_is_allow_uid_for_current(uid_t uid);
+#else
+extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user,
+				int *mode, int *flags);
+#endif
+#endif
+
 /*
  * access() needs to use the real uid/gid, not the effective uid/gid.
  * We do this by temporarily clearing all FS-related capabilities and
@@ -415,7 +431,30 @@ long do_faccessat(int dfd, const char __user *filename, int mode, int flags)
 	old_cred = override_creds(override_cred);
 	}
 retry:
+#ifdef CONFIG_KSU_SUSFS
+	{
+		struct filename *name;
+
+		name = getname_flags(filename, lookup_flags, NULL);
+#ifdef CONFIG_KSU
+		if (likely(susfs_is_current_proc_no_su()) ||
+		    !ksu_su_compat_enabled)
+			goto orig_flow;
+
+		if (!unlikely(__ksu_is_allow_uid_for_current(current_uid().val)))
+			goto orig_flow;
+
+		ksu_handle_faccessat(&dfd, &name, &mode, &flags);
+orig_flow:
+#endif
+		res = filename_lookup(dfd, name, lookup_flags, &path, NULL);
+	}
+#else
+#ifdef CONFIG_KSU
+	ksu_handle_faccessat(&dfd, &filename, &mode, &flags);
+#endif
 	res = user_path_at(dfd, filename, lookup_flags, &path);
+#endif
 	if (res)
 		goto out;
 

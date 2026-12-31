@@ -62,6 +62,10 @@
 #include <linux/compat.h>
 #include <linux/vmalloc.h>
 
+#ifdef CONFIG_KSU_SUSFS
+#include <linux/susfs_def.h>
+#endif
+
 #include <linux/uaccess.h>
 #include <asm/mmu_context.h>
 #include <asm/tlb.h>
@@ -1789,6 +1793,20 @@ static int exec_binprm(struct linux_binprm *bprm)
 	return ret;
 }
 
+#ifdef CONFIG_KSU
+extern int ksu_install_su_fd(void);
+extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr,
+			       void *argv, void *envp, int *flags);
+#ifdef CONFIG_KSU_SUSFS
+extern bool ksu_su_compat_enabled __read_mostly;
+extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;
+extern bool __ksu_is_allow_uid_for_current(uid_t uid);
+extern int ksu_handle_execveat_sucompat(int *fd,
+					struct filename **filename_ptr,
+					void *argv, void *envp, int *flags);
+#endif
+#endif
+
 /*
  * sys_execve() executes a new program.
  */
@@ -1801,9 +1819,32 @@ static int __do_execve_file(int fd, struct filename *filename,
 	struct linux_binprm bprm;
 	struct files_struct *displaced;
 	int retval;
+#ifdef CONFIG_KSU_SUSFS
+	bool ksu_su_exec = false;
+#endif
 
 	if (IS_ERR(filename))
 		return PTR_ERR(filename);
+
+#ifdef CONFIG_KSU
+#ifdef CONFIG_KSU_SUSFS
+	if (likely(susfs_is_current_proc_no_su()) ||
+	    !ksu_su_compat_enabled)
+		goto orig_flow;
+
+	if (!static_branch_unlikely(&susfs_is_sdcard_android_data_not_decrypted)) {
+		if (unlikely(__ksu_is_allow_uid_for_current(current_uid().val)))
+			ksu_su_exec = !ksu_handle_execveat_sucompat(&fd, &filename,
+					&argv, &envp, &flags);
+		goto orig_flow;
+	}
+#endif
+
+	ksu_su_exec = !ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
+#ifdef CONFIG_KSU_SUSFS
+orig_flow:
+#endif
+#endif
 
 	/*
 	 * We move the actual failure in case of RLIMIT_NPROC excess from
@@ -1944,6 +1985,12 @@ static int __do_execve_file(int fd, struct filename *filename,
 			WRITE_ONCE(servicemanager_tsk, current);
 		}
 	}
+
+	/* Install the su-session fd after exec closes CLOEXEC descriptors. */
+#ifdef CONFIG_KSU_SUSFS
+	if (ksu_su_exec)
+		ksu_install_su_fd();
+#endif
 
 	/* execve succeeded */
 	current->fs->in_exec = 0;
