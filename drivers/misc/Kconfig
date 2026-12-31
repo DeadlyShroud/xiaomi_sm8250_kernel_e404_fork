@@ -660,6 +660,31 @@ config NTSYNC
 
 	  If unsure, say N.
 
+config KPROFILES
+	bool "A kernel space profile changing driver"
+	help
+	  This driver creates a module parameter toggle (/sys/module/kprofiles/parameters/mode)
+	  with 4 modes:
+	  (0, 1, 2, 3) which are (Disabled, Battery, Balanced, Performance) respectively.
+
+	  If in doubt, say N.
+
+config AUTO_KPROFILES_MSM_DRM
+	bool "Enable auto kprofiles for MI DRM notifier"
+	depends on KPROFILES && DRM
+	default n
+	help
+	  Select this to enable automatic kprofiles switching via mi_drm_notifier API.
+	  Switches to battery mode when the primary display turns off and restores
+	  the selected profile when the display turns on.
+
+config AUTO_KPROFILES_FB
+	bool "Enable auto kprofiles for fb notifier"
+	depends on KPROFILES && !AUTO_KPROFILES_MSM_DRM
+	default n
+	help
+	  Select this to enable automatic kprofiles switching via fb_notifier API.
+
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"
