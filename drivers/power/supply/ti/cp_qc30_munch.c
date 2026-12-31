@@ -236,7 +236,7 @@ static int qc3_set_bms_fastcharge_mode(bool enable)
 /* get thermal level from battery power supply property */
 static int qc3_get_batt_current_thermal_level(int *level)
 {
-	int ret, rc = 0;
+	int ret;
 	struct power_supply *psy;
 	union power_supply_propval val = {0,};
 
@@ -247,15 +247,15 @@ static int qc3_get_batt_current_thermal_level(int *level)
 	ret = power_supply_get_property(psy,
 			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT, &val);
 
-	if (rc < 0) {
-		pr_info("Couldn't get fastcharge mode:%d\n", rc);
-		return rc;
+	if (ret < 0) {
+		pr_info("Couldn't get fastcharge mode:%d\n", ret);
+		return ret;
 	}
 
 	pr_info("val.intval: %d\n", val.intval);
     pm_state.thermal_l = val.intval;
 	*level = val.intval;
-	return rc;
+	return ret;
 }
 
 /* determine whether to disable cp according to jeita status */
