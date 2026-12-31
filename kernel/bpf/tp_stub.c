@@ -28,9 +28,6 @@ EXPORT_TRACEPOINT_SYMBOL(cpu_frequency);
 #endif
 EXPORT_TRACEPOINT_SYMBOL(cpu_frequency_limits);
 EXPORT_TRACEPOINT_SYMBOL(sched_cpu_util);
-#if !IS_ENABLED(CONFIG_TRACE_GPU_MEM)
-EXPORT_TRACEPOINT_SYMBOL(gpu_mem_total);
-#endif
 
 /* Weak symbols for optional tracepoints */
 const struct bpf_func_proto * __weak bpf_tracing_func_proto(
