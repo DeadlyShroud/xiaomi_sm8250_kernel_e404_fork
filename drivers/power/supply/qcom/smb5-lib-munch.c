@@ -4766,9 +4766,8 @@ static void smblib_after_ffc_chg_dis_work(struct work_struct *work)
 	if (!chg->last_ffc_remove_time)
 		return;
 
-	smblib_dbg(chg, PR_OEM, "delta_us :%d\n", delta_us / 1000000);
-
 	delta_us = ktime_us_delta(ktime_get(), chg->last_ffc_remove_time);
+	smblib_dbg(chg, PR_OEM, "delta_us :%llu\n", delta_us / 1000000);
 	if (delta_us > FFC_DISABLE_CHG_DELAY_US)
 		return;
 
