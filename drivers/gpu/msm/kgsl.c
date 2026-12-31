@@ -33,6 +33,7 @@
 #include "kgsl_sharedmem.h"
 #include "kgsl_sync.h"
 #include "kgsl_trace.h"
+#include "kgsl_work_period.h"
 
 #ifndef arch_mmap_check
 #define arch_mmap_check(addr, len, flags)	(0)
@@ -942,6 +943,7 @@ static void kgsl_destroy_process_private(struct kref *kref)
 	if (private->pagetable->name != KGSL_MMU_GLOBAL_PT)
 		kgsl_mmu_putpagetable(private->pagetable);
 
+	kgsl_work_period_put(private->work_period);
 	kfree(private);
 }
 
@@ -986,7 +988,7 @@ static struct kgsl_process_private *kgsl_process_private_new(
 	list_for_each_entry(private, &kgsl_driver.process_list, list) {
 		if (private->pid == cur_pid) {
 			if (!kgsl_process_private_get(private)) {
-				private = ERR_PTR(-EINVAL);
+				private = ERR_PTR(-EEXIST);
 			}
 			/*
 			 * We need to hold only one reference to the PID for
@@ -1034,6 +1036,8 @@ static struct kgsl_process_private *kgsl_process_private_new(
 		kfree(private);
 		return ERR_PTR(err);
 	}
+
+	private->work_period = kgsl_work_period_get();
 
 	/* create the debug directories and add it to the process list */
 	kgsl_process_init_sysfs(device, private);

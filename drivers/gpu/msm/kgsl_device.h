@@ -454,6 +454,10 @@ struct kgsl_process_private {
 	 * @cmd_count: The number of cmds that are active for the process
 	 */
 	atomic_t cmd_count;
+	/**
+	 * @work_period: GPU time counter shared by the processes of this uid
+	 */
+	struct kgsl_work_period *work_period;
 };
 
 /**
