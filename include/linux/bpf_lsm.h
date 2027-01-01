@@ -51,7 +51,7 @@ extern const struct bpf_func_proto bpf_inode_storage_get_proto;
 extern const struct bpf_func_proto bpf_inode_storage_delete_proto;
 extern const struct bpf_func_proto bpf_task_storage_get_proto;
 extern const struct bpf_func_proto bpf_task_storage_delete_proto;
-void bpf_inode_storage_free(void *inode_security);
+void bpf_inode_storage_free(struct inode *inode);
 void bpf_task_storage_free(struct task_struct *task);
 
 #else /* !CONFIG_BPF_LSM */
@@ -76,7 +76,7 @@ static inline struct bpf_storage_blob *bpf_task(
 	return NULL;
 }
 
-static inline void bpf_inode_storage_free(void *inode_security)
+static inline void bpf_inode_storage_free(struct inode *inode)
 {
 }
 

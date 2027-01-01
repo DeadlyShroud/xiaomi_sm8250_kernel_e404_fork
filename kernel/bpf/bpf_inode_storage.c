@@ -49,7 +49,7 @@ static struct bpf_local_storage_data *inode_storage_lookup(struct inode *inode,
 	return bpf_local_storage_lookup(inode_storage, smap, cacheit_lockit);
 }
 
-void bpf_inode_storage_free(void *inode_security)
+void bpf_inode_storage_free(struct inode *inode)
 {
 	struct bpf_local_storage_elem *selem;
 	struct bpf_local_storage *local_storage;
@@ -57,7 +57,9 @@ void bpf_inode_storage_free(void *inode_security)
 	struct bpf_storage_blob *bsb;
 	struct hlist_node *n;
 
-	bsb = inode_security + bpf_lsm_blob_sizes.lbs_inode;
+	bsb = bpf_inode(inode);
+	if (!bsb)
+		return;
 
 	rcu_read_lock();
 
